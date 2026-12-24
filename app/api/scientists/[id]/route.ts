@@ -3,6 +3,8 @@ import { getScientist, resolveDataset } from "@/lib/data-server";
 
 export const dynamic = "force-dynamic";
 
+const CACHE_CONTROL = "public, s-maxage=86400, stale-while-revalidate=604800";
+
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -17,5 +19,7 @@ export async function GET(
   if (!scientist) {
     return NextResponse.json({ error: "Scientist not found" }, { status: 404 });
   }
-  return NextResponse.json(scientist);
+  return NextResponse.json(scientist, {
+    headers: { "Cache-Control": CACHE_CONTROL },
+  });
 }

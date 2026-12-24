@@ -1,159 +1,102 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { use } from "react";
+import { browser } from "react-dom";
 import { Scientist, ScientistIndex, TableFilters, FieldThreshold, SubfieldThreshold } from "@/types";
+import { PromiseCache } from "@/lib/resourceCache";
 
-const DATA_URLS = {
+export type Dataset = "singleyr" | "career";
+
+const DATA_URLS: Record<Dataset, string> = {
   singleyr: "/data/singleyr.json",
   career: "/data/career.json",
 };
 
-export function useScientistsIndex(dataset: "singleyr" | "career") {
-  const [index, setIndex] = useState<ScientistIndex | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+const indexCache = new PromiseCache<ScientistIndex>(2, (key) =>
+  loadJson<ScientistIndex>(DATA_URLS[key as Dataset])
+);
+const fieldThresholdsCache = new PromiseCache<FieldThreshold[]>(1, () =>
+  loadJson<FieldThreshold[]>("/data/field-thresholds.json")
+);
+const subfieldThresholdsCache = new PromiseCache<SubfieldThreshold[]>(1, () =>
+  loadJson<SubfieldThreshold[]>("/data/subfield-thresholds.json")
+);
+const pageCache = new PromiseCache<{ scientists: Scientist[]; totalCount: number }>(60, (key) =>
+  fetchScientistsPage(key)
+);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function fetchIndex() {
-      setLoading(true);
-      setError(null);
-      try {
-        const response = await fetch(DATA_URLS[dataset]);
-        if (!response.ok) throw new Error(`Failed to load ${dataset} index`);
-        const data = await response.json();
-        if (!cancelled) setIndex(data);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Unknown error");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    fetchIndex();
-    return () => { cancelled = true; };
-  }, [dataset]);
-
-  return { index, loading, error };
+async function loadJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Failed to load ${url}`);
+  return (await response.json()) as T;
 }
 
-export function useFieldThresholds() {
-  const [thresholds, setThresholds] = useState<FieldThreshold[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    fetch("/data/field-thresholds.json")
-      .then((r) => {
-        if (!r.ok) throw new Error("Failed to load field thresholds");
-        return r.json();
-      })
-      .then((data) => {
-        if (!cancelled) setThresholds(data);
-      })
-      .catch(() => {});
-
-    return () => { cancelled = true; };
-  }, []);
-
-  return thresholds;
+/** Serializes the subset of filters that affects the /api/scientists query. */
+function pageCacheKey(filters: TableFilters): string {
+  const params = new URLSearchParams({
+    dataset: filters.dataset,
+    page: String(filters.page),
+    pageSize: String(filters.pageSize),
+    sortBy: filters.sortBy || "rank",
+    sortOrder: filters.sortOrder || "asc",
+  });
+  if (filters.search) params.set("search", filters.search);
+  if (filters.field) params.set("field", filters.field);
+  if (filters.country) params.set("country", filters.country);
+  if (filters.subfield) params.set("subfield", filters.subfield);
+  if (filters.subfield2) params.set("subfield2", filters.subfield2);
+  if (filters.firstYear) params.set("firstYear", filters.firstYear);
+  return params.toString();
 }
 
-export function useSubfieldThresholds() {
-  const [thresholds, setThresholds] = useState<SubfieldThreshold[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    fetch("/data/subfield-thresholds.json")
-      .then((r) => {
-        if (!r.ok) throw new Error("Failed to load subfield thresholds");
-        return r.json();
-      })
-      .then((data) => {
-        if (!cancelled) setThresholds(data);
-      })
-      .catch(() => {});
-
-    return () => { cancelled = true; };
-  }, []);
-
-  return thresholds;
+async function fetchScientistsPage(key: string) {
+  const response = await fetch(`/api/scientists?${key}`);
+  if (!response.ok) throw new Error(`Failed to load scientists data (${response.status})`);
+  const data = (await response.json()) as { rows: Scientist[]; total: number };
+  return { scientists: data.rows, totalCount: data.total };
 }
 
-export function useScientists(filters: TableFilters) {
-  const [scientists, setScientists] = useState<Scientist[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+// --- Resource getters (start or reuse the fetch, return the cached promise) ---
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams({
-        dataset: filters.dataset,
-        page: String(filters.page),
-        pageSize: String(filters.pageSize),
-        sortBy: filters.sortBy || "rank",
-        sortOrder: filters.sortOrder || "asc",
-      });
-      if (filters.search) params.set("search", filters.search);
-      if (filters.field) params.set("field", filters.field);
-      if (filters.country) params.set("country", filters.country);
-      if (filters.subfield) params.set("subfield", filters.subfield);
-      if (filters.subfield2) params.set("subfield2", filters.subfield2);
-      if (filters.firstYear) params.set("firstYear", filters.firstYear);
-
-      const response = await fetch(`/api/scientists?${params.toString()}`);
-      if (!response.ok) throw new Error(`Failed to load ${filters.dataset} data`);
-      const data = await response.json();
-      setScientists(data.rows);
-      setTotalCount(data.total);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
-    } finally {
-      setLoading(false);
-    }
-  }, [filters]);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  return { scientists, totalCount, loading, error, refetch: fetchData };
+export function getScientistsIndexResource(dataset: Dataset): Promise<ScientistIndex> {
+  return indexCache.get(dataset);
 }
 
-export function useScientist(id: number, dataset: "singleyr" | "career") {
-  const [scientist, setScientist] = useState<Scientist | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export function getFieldThresholdsResource(): Promise<FieldThreshold[]> {
+  return fieldThresholdsCache.get("all");
+}
 
-  useEffect(() => {
-    let cancelled = false;
+export function getSubfieldThresholdsResource(): Promise<SubfieldThreshold[]> {
+  return subfieldThresholdsCache.get("all");
+}
 
-    async function fetchScientist() {
-      setLoading(true);
-      setError(null);
-      try {
-        const response = await fetch(`/api/scientists/${id}?dataset=${dataset}`);
-        if (!response.ok) throw new Error(response.status === 404 ? "Scientist not found" : `Failed to load ${dataset} data`);
-        const data = await response.json();
-        if (!cancelled) {
-          setScientist(data);
-          setError(null);
-        }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Unknown error");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
+export function getScientistsPageResource(filters: TableFilters) {
+  return pageCache.get(pageCacheKey(filters));
+}
 
-    if (Number.isFinite(id) && id > 0) fetchScientist();
-    return () => { cancelled = true; };
-  }, [id, dataset]);
+// --- Suspending hooks ---
+//
+// Each hook gates on `use(browser(...))` so that during prerendering/SSR the
+// component suspends to its closest <Suspense> boundary instead of running a
+// relative-URL fetch on the server. In the browser the gate resolves
+// immediately and the data promise suspends until the fetch completes.
 
-  return { scientist, loading, error };
+export function useScientistsIndex(dataset: Dataset): ScientistIndex {
+  use(browser("The dataset index is fetched in the browser."));
+  return use(getScientistsIndexResource(dataset));
+}
+
+export function useFieldThresholds(): FieldThreshold[] {
+  use(browser("Field thresholds are fetched in the browser."));
+  return use(getFieldThresholdsResource());
+}
+
+export function useSubfieldThresholds(): SubfieldThreshold[] {
+  use(browser("Subfield thresholds are fetched in the browser."));
+  return use(getSubfieldThresholdsResource());
+}
+
+export function useScientists(filters: TableFilters): { scientists: Scientist[]; totalCount: number } {
+  use(browser("Scientists data is fetched in the browser."));
+  return use(getScientistsPageResource(filters));
 }

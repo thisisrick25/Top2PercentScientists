@@ -1,11 +1,26 @@
 "use client";
 
-import { FieldTag } from "@/components/ui";
+import { Suspense } from "react";
+import { ErrorBoundary, ErrorNotice, FieldTag, BenchmarksSkeleton } from "@/components/ui";
 import { useFieldThresholds, useSubfieldThresholds } from "@/hooks/useScientists";
 import { formatNumber, formatScore } from "@/lib/utils";
 import { Scientist } from "@/types";
 
+// The boundary lives in this wrapper because a component cannot catch its own
+// suspension — BenchmarksContent suspends on the threshold hooks, so it needs
+// a Suspense parent to fall back to. The ErrorBoundary keeps a thresholds-fetch
+// failure contained to this card instead of replacing the whole profile.
 export function BenchmarksCard({ scientist }: { scientist: Scientist }) {
+  return (
+    <ErrorBoundary fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} />}>
+      <Suspense fallback={<BenchmarksSkeleton />}>
+        <BenchmarksContent scientist={scientist} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
+function BenchmarksContent({ scientist }: { scientist: Scientist }) {
   const fieldThresholds = useFieldThresholds();
   const subfieldThresholds = useSubfieldThresholds();
   const s = scientist;

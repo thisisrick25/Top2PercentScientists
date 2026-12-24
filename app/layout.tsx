@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { MainLayout } from "@/components/layout/MainLayout";
+import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -12,16 +13,21 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
-
 export const metadata: Metadata = {
-  title: "Top 2% Scientists Visualizer | Stanford/Elsevier 2026",
-  description: "Explore the world's most influential researchers from the Stanford/Elsevier 2026 ranking of top 2% scientists worldwide.",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: "Top 2% Scientists Visualizer | Stanford/Elsevier 2026",
+    template: "%s | Top 2% Scientists Visualizer",
+  },
+  description:
+    "Explore the world's most influential researchers from the Stanford/Elsevier 2026 ranking of top 2% scientists worldwide.",
   keywords: ["scientists", "rankings", "citations", "h-index", "research", "stanford", "elsevier"],
   authors: [{ name: "Top 2% Scientists Visualizer" }],
   openGraph: {
     title: "Top 2% Scientists Visualizer",
     description: "Explore 249,000+ top scientists from Stanford/Elsevier 2026 ranking",
     type: "website",
+    url: "/",
   },
 };
 
