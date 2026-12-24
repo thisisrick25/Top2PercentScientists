@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
       try {
         controller.enqueue(encoder.encode(scientistCsvHeader()));
         for await (const batch of iterateScientists(filterParams, EXPORT_BATCH_SIZE)) {
-          controller.enqueue(encoder.encode(scientistCsvChunk(batch)));
+          controller.enqueue(encoder.encode(scientistCsvChunk(batch as unknown as Record<string, unknown>[])));
         }
         controller.close();
       } catch (error) {

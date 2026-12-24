@@ -99,10 +99,10 @@ export const DETAIL_TEXT_SORT_FIELDS = new Set([
   'cntry_10pct',
 ]);
 
-/** Allowed DB sort column expressions mapped from frontend sortBy keys. */
+/** Allowed DB sort column expressions mapped from frontend sortBy keys (camelCase). */
 export const CORE_SORT_COLUMNS: Record<string, string> = {
   rank: 'rank',
-  rank_ns: 'rank_ns',
+  rankNs: 'rank_ns',
   name: 'name',
   institution: 'institution',
   country: 'country',
@@ -110,18 +110,18 @@ export const CORE_SORT_COLUMNS: Record<string, string> = {
   subfield: 'subfield',
   "sm-subfield-2": '"sm-subfield-2"',
   citations: 'citations',
-  h_index: 'h_index',
-  hm_index: 'hm_index',
-  composite_score: 'composite_score',
+  hIndex: 'h_index',
+  hmIndex: 'hm_index',
+  compositeScore: 'composite_score',
   papers: 'papers',
-  first_year: 'first_year',
-  last_year: 'last_year',
-  self_citation_pct: 'self_citation_pct',
-  distinct_citing_papers: 'distinct_citing_papers',
-  citation_ratio: 'citation_ratio',
-  rank_in_subfield: 'rank_in_subfield',
-  rank_in_subfield_ns: 'rank_in_subfield_ns',
-  cosmo_score: 'cosmo_score',
+  firstYear: 'first_year',
+  lastYear: 'last_year',
+  selfCitationPct: 'self_citation_pct',
+  distinctCitingPapers: 'distinct_citing_papers',
+  citationRatio: 'citation_ratio',
+  rankInSubfield: 'rank_in_subfield',
+  rankInSubfieldNs: 'rank_in_subfield_ns',
+  cosmoScore: 'cosmo_score',
 };
 
 /**
@@ -136,7 +136,7 @@ export function toDatabaseRow(
 ): ScientistDatabaseRow {
   const details: Record<string, unknown> = {};
 
-  for (const [key, value] of Object.entries(scientist as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(scientist as unknown as Record<string, unknown>)) {
     if (key === 'id' || key === 'dataset') continue;
     if (CORE_SCIENTIST_KEYS.has(key)) continue;
     if (value === undefined || value === null) continue;

@@ -1,4 +1,5 @@
-import { test, assert } from 'node:test';
+import { test } from 'node:test';
+import assert from 'node:assert';
 import {
   toDatabaseRow,
   mapDatabaseRow,
@@ -113,10 +114,7 @@ test('sort fields are allowlisted and secondary numeric sorts read JSONB safely'
   assert.strictEqual(getScientistSortExpression('citations'), 'citations');
   assert.strictEqual(getScientistSortExpression('name'), 'name');
   assert.strictEqual(getScientistSortExpression('nps'), "NULLIF(details ->> 'nps', '')::numeric");
-  assert.strictEqual(
-    getScientistSortExpression('citationRatio'),
-    "NULLIF(details ->> 'citationRatio', '')::numeric",
-  );
+  assert.strictEqual(getScientistSortExpression('citationRatio'), 'citation_ratio');
   assert.strictEqual(
     getScientistSortExpression('sm-field'),
     "details ->> 'sm-field'",

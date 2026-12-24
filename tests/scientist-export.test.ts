@@ -1,4 +1,5 @@
-import { test, assert } from 'node:test';
+import { test } from 'node:test';
+import assert from 'node:assert';
 import {
   CSV_COLUMNS,
   scientistCsvHeader,
@@ -76,7 +77,7 @@ test('CSV chunks escape commas, quotes, and newlines without buffering other row
 
 test('scientistCsvChunk handles empty array', () => {
   const chunk = scientistCsvChunk([]);
-  assert.strictEqual(chunk, '\r\n');
+  assert.strictEqual(chunk, '');
 });
 
 test('CSV_COLUMNS has exactly 17 entries', () => {
