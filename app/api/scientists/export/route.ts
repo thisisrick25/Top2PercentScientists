@@ -1,38 +1,19 @@
 import { NextRequest } from "next/server";
-import { Dataset, filterAll, resolveDataset } from "@/lib/data-server";
+import { iterateScientists, resolveDataset } from "@/lib/data-server";
+import { scientistCsvChunk, scientistCsvHeader } from "@/lib/scientist-export";
+import type { Dataset } from "@/lib/data-server";
 
 export const dynamic = "force-dynamic";
+// Vercel Hobby caps functions at 60s; the cursor streams in 1,000-row batches
+// so a full 250k-row export typically finishes well inside that window.
+export const maxDuration = 60;
 
-const CSV_COLUMNS: [string, (s: Record<string, unknown>) => string | number][] = [
-  ["rank", (s) => Number(s.rank)],
-  ["name", (s) => String(s.name ?? "")],
-  ["institution", (s) => String(s.institution ?? "")],
-  ["country", (s) => String(s.country ?? "")],
-  ["field", (s) => String(s.field ?? "")],
-  ["subfield", (s) => String(s.subfield ?? "")],
-  ["subfield2", (s) => String(s["sm-subfield-2"] ?? "")],
-  ["citations", (s) => Number(s.citations ?? 0)],
-  ["hIndex", (s) => Number(s.hIndex ?? 0)],
-  ["hmIndex", (s) => Number(s.hmIndex ?? 0)],
-  ["compositeScore", (s) => Number(s.compositeScore ?? 0)],
-  ["papers", (s) => Number(s.papers ?? 0)],
-  ["firstYear", (s) => Number(s.firstYear ?? 0)],
-  ["lastYear", (s) => Number(s.lastYear ?? 0)],
-  ["selfCitationPct", (s) => Number(s.selfCitationPct ?? 0)],
-  ["citationRatio", (s) => Number(s.citationRatio ?? 0)],
-  ["rankNs", (s) => Number(s.rankNs ?? 0)],
-];
-
-function escapeCsv(value: string | number): string {
-  const str = String(value);
-  if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
-  return str;
-}
+const EXPORT_BATCH_SIZE = 1000;
 
 export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const dataset: Dataset = resolveDataset(sp.get("dataset"));
-  const rows = await filterAll({
+  const filterParams = {
     dataset,
     search: sp.get("search") || undefined,
     field: sp.get("field") || undefined,
@@ -41,19 +22,30 @@ export async function GET(request: NextRequest) {
     subfield2: sp.get("subfield2") || undefined,
     firstYear: parseInt(sp.get("firstYear") || "", 10) || undefined,
     sortBy: sp.get("sortBy") || undefined,
-    sortOrder: sp.get("sortOrder") === "desc" ? "desc" : "asc",
+    sortOrder: sp.get("sortOrder") === "desc" ? ("desc" as const) : ("asc" as const),
+  };
+
+  const encoder = new TextEncoder();
+  const csvStream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        controller.enqueue(encoder.encode(scientistCsvHeader()));
+        for await (const batch of iterateScientists(filterParams, EXPORT_BATCH_SIZE)) {
+          controller.enqueue(encoder.encode(scientistCsvChunk(batch as unknown as Record<string, unknown>[])));
+        }
+        controller.close();
+      } catch (error) {
+        controller.error(error);
+      }
+    },
   });
 
-  const header = CSV_COLUMNS.map(([name]) => name).join(",");
-  const lines = rows.map((row) =>
-    CSV_COLUMNS.map(([, get]) => escapeCsv(get(row as unknown as Record<string, unknown>))).join(","),
-  );
-  const csv = [header, ...lines].join("\r\n");
-
-  return new Response(csv, {
+  return new Response(csvStream, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="top2percent-${dataset}.csv"`,
+      // Full-dataset exports are heavy; let the CDN serve repeat downloads.
+      "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800",
     },
   });
 }

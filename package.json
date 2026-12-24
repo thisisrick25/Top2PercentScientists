@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "import:neon": "tsx --env-file=.env.local scripts/import-to-neon.ts",
+    "import:neon:replace": "tsx --env-file=.env.local scripts/import-to-neon.ts --replace",
+    "test": "tsx --test tests/scientist-db.test.ts tests/scientist-export.test.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",
@@ -15,6 +18,7 @@
     "lucide-react": "^1.55.0",
     "next": "16.4.0",
     "papaparse": "^5.7.0",
+    "pg": "^8.11.5",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "recharts": "^3.10.1",
@@ -25,6 +29,7 @@
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/papaparse": "^5.5.2",
+    "@types/pg": "^8.11.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

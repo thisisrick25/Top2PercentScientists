@@ -1,73 +1,158 @@
-"use client";
-
-export const dynamic = "force-dynamic";
-
+import { Suspense } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
-import { Skeleton } from "@/components/ui/Skeleton";
-import { Button } from "@/components/ui/Button";
-import { useScientist } from "@/hooks/useScientists";
+import { notFound } from "next/navigation";
 import { ScientistDetail } from "@/components/table/ScientistDetail";
+import { ProfileSkeleton } from "@/components/ui";
+import { GoBackButton } from "@/components/scientist/GoBackButton";
+import { getScientist, getDatasetMeta, resolveDataset, type Dataset } from "@/lib/data-server";
+import { SITE_URL } from "@/lib/site";
 
-export default function ScientistProfilePage() {
-  const params = useParams();
-  const searchParams = useSearchParams();
-  const id = parseInt(params.id as string, 10);
-  const dataset = (searchParams.get("dataset") as "singleyr" | "career") || "singleyr";
+interface PageProps {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
 
-  const { scientist, loading, error } = useScientist(id, dataset);
+function parseRoute(params: PageProps["params"], searchParams: PageProps["searchParams"]) {
+  return (async () => {
+    const { id: idParam } = await params;
+    const sp = await searchParams;
+    const id = parseInt(idParam, 10);
+    const dataset = resolveDataset(typeof sp.dataset === "string" ? sp.dataset : null);
+    return { id, dataset, valid: Number.isFinite(id) && id > 0 };
+  })();
+}
+
+export async function generateMetadata({ params, searchParams }: PageProps): Promise<Metadata> {
+  const { id, dataset, valid } = await parseRoute(params, searchParams);
+  const scientist = valid ? await getScientist(id, dataset) : null;
+  if (!scientist) {
+    return { title: "Scientist Not Found" };
+  }
+
+  const title = `${scientist.name} — Rank #${scientist.rank.toLocaleString("en-US")}`;
+  const description = `${scientist.name} ranks #${scientist.rank.toLocaleString("en-US")} among the top 2% of scientists (${scientist.field}${scientist.subfield ? ` / ${scientist.subfield}` : ""}) at ${scientist.institution}, ${scientist.country}. ${scientist.citations.toLocaleString("en-US")} citations, h-index ${scientist.hIndex}.`;
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: `/scientists/${id}`,
+    },
+    openGraph: {
+      title,
+      description,
+      type: "profile",
+      url: `/scientists/${id}`,
+    },
+  };
+}
+
+function jsonLdScript(data: object) {
+  return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />;
+}
+
+export default async function ScientistProfilePage({ params, searchParams }: PageProps) {
+  // Resolve existence BEFORE the response starts streaming: notFound() inside
+  // the Suspense boundary would stream a 200 shell first and could never emit
+  // a real 404 status (soft-404 = bad for crawlers). The lookup hits the same
+  // in-process cache the streamed content uses, so this is cheap — and the
+  // result feeds the static shell below (JSON-LD, breadcrumb, card frame).
+  const { id, dataset, valid } = await parseRoute(params, searchParams);
+  if (!valid) notFound();
+  const scientist = await getScientist(id, dataset);
+  if (!scientist) notFound();
+
+  const profileUrl = `${SITE_URL}/scientists/${id}`;
+
+  const personLd = {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    name: scientist.name,
+    url: profileUrl,
+    affiliation: {
+      "@type": "Organization",
+      name: scientist.institution,
+      address: { "@type": "PostalAddress", addressCountry: scientist.country },
+    },
+    knowsAbout: [scientist.field, scientist.subfield].filter(Boolean),
+    additionalProperty: [
+      { "@type": "PropertyValue", name: "Rank", value: scientist.rank },
+      { "@type": "PropertyValue", name: "Field", value: scientist.field },
+      { "@type": "PropertyValue", name: "Citations", value: scientist.citations },
+      { "@type": "PropertyValue", name: "h-index", value: scientist.hIndex },
+      { "@type": "PropertyValue", name: "Composite score", value: scientist.compositeScore },
+    ],
+  };
+
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: SITE_URL },
+      { "@type": "ListItem", position: 2, name: "Scientists", item: `${SITE_URL}/scientists` },
+      { "@type": "ListItem", position: 3, name: scientist.name, item: profileUrl },
+    ],
+  };
 
   return (
     <div className="container-table py-8">
-      <div className="mb-6">
-        <Link
-          href={`/scientists?dataset=${dataset}`}
-          className="inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Back to Scientists
-        </Link>
+      {jsonLdScript(personLd)}
+      {jsonLdScript(breadcrumbLd)}
+
+      <nav aria-label="Breadcrumb" className="mb-6">
+        <ol className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <li>
+            <Link href="/" className="transition-colors hover:text-foreground">
+              Home
+            </Link>
+          </li>
+          <li aria-hidden="true">/</li>
+          <li>
+            <Link
+              href={`/scientists?dataset=${dataset}`}
+              className="transition-colors hover:text-foreground"
+            >
+              Scientists
+            </Link>
+          </li>
+          <li aria-hidden="true">/</li>
+          <li aria-current="page" className="font-medium text-foreground">
+            {scientist.name}
+          </li>
+        </ol>
+      </nav>
+
+      {/* Stable card frame — the components inside this div stream in under
+          the boundary; the frame itself never flashes. */}
+      <div className="rounded-lg border border-border bg-card">
+        <Suspense fallback={<ProfileSkeleton />}>
+          <ProfileContent id={id} dataset={dataset} />
+        </Suspense>
       </div>
 
-      {loading && (
-        <div className="space-y-4">
-          <Skeleton className="h-24 w-full" />
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-56 w-full" />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {!loading && (error || !scientist) && (
-        <div className="py-16 text-center">
-          <h1 className="text-xl font-semibold text-foreground mb-2">Scientist Not Found</h1>
-          <p className="text-sm text-muted-foreground mb-6">
-            No scientist found with id #{id.toLocaleString("en-US")} in the {dataset === "singleyr" ? "Single-Year" : "Career"} dataset.
-          </p>
-          <Link href={`/scientists?dataset=${dataset}`} className="btn btn--primary inline-flex">
-            <ArrowLeft className="w-4 h-4 mr-2" aria-hidden="true" />
-            Back to Scientists
-          </Link>
-        </div>
-      )}
-
-      {!loading && scientist && (
-        <div className="rounded-lg border border-border bg-card">
-          <ScientistDetail scientist={scientist} dataset={dataset} />
-        </div>
-      )}
-
-      {scientist && (
-        <div className="mt-4">
-          <Button variant="ghost" size="sm" onClick={() => window.history.back()}>
-            <ArrowLeft className="w-4 h-4 mr-1.5" aria-hidden="true" />
-            Go back
-          </Button>
-        </div>
-      )}
+      <div className="mt-4">
+        <GoBackButton />
+      </div>
     </div>
+  );
+}
+
+async function ProfileContent({ id, dataset }: { id: number; dataset: Dataset }) {
+  const scientist = await getScientist(id, dataset); // in-process cache hit
+  if (!scientist) {
+    notFound();
+  }
+
+  const meta = await getDatasetMeta(dataset);
+  const displayYear = meta.year + 1;
+
+  return (
+    <>
+      <ScientistDetail scientist={scientist} dataset={dataset} />
+      <p className="sr-only">
+        Stanford/Elsevier top 2% scientists ranking, {displayYear} edition ({dataset} dataset).
+      </p>
+    </>
   );
 }

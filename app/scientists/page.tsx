@@ -1,18 +1,23 @@
 "use client";
 
-export const dynamic = "force-dynamic";
-
-import { Suspense, useState, useCallback, useMemo } from "react";
+import { Suspense, useState, useCallback, useRef, useTransition } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { Download, Filter, X } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Download } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/Card";
 import { DataTable } from "@/components/table/DataTable";
 import { FilterBar } from "@/components/filters/FilterBar";
 import { Button } from "@/components/ui/Button";
 import { useScientists, useScientistsIndex } from "@/hooks/useScientists";
 import { TableFilters } from "@/types";
-import { cn, formatNumber, buildQueryString } from "@/lib/utils";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { buildQueryString } from "@/lib/utils";
+import {
+  ErrorBoundary,
+  ErrorNotice,
+  FilterBarSkeleton,
+  PageSkeleton,
+  Skeleton,
+  TableSkeleton,
+} from "@/components/ui";
 
 const DEFAULT_FILTERS: TableFilters = {
   search: "",
@@ -29,10 +34,88 @@ const DEFAULT_FILTERS: TableFilters = {
   pageSize: 50,
 };
 
+function HeaderDescription({ filters }: { filters: TableFilters }) {
+  const { totalCount } = useScientists(filters);
+  const index = useScientistsIndex(filters.dataset);
+  return (
+    <p className="text-body text-secondary">
+      Browse and filter {totalCount.toLocaleString("en-US")} scientists from the{" "}
+      {filters.dataset === "singleyr" ? `Single-Year (${index.metadata.year + 1})` : "Career"} ranking.
+    </p>
+  );
+}
+
+function ScientistsFilterBar({
+  filters,
+  onFiltersChange,
+}: {
+  filters: TableFilters;
+  onFiltersChange: (filters: Partial<TableFilters>) => void;
+}) {
+  const index = useScientistsIndex(filters.dataset);
+  return (
+    <FilterBar
+      filters={filters}
+      onFiltersChange={onFiltersChange}
+      fields={index.fields}
+      countries={index.countries}
+      subfields={index.subfields}
+    />
+  );
+}
+
+function TableSection({
+  filters,
+  pending,
+  updateFilters,
+}: {
+  filters: TableFilters;
+  pending: boolean;
+  updateFilters: (filters: Partial<TableFilters>) => void;
+}) {
+  const { scientists, totalCount } = useScientists(filters);
+  return (
+    <DataTable
+      data={scientists}
+      totalCount={totalCount}
+      page={filters.page}
+      pageSize={filters.pageSize}
+      sortId={filters.sortBy || "rank"}
+      sortDesc={filters.sortOrder === "desc"}
+      loading={pending}
+      dataset={filters.dataset}
+      density={filters.density}
+      className="h-[calc(100vh-400px)] min-h-[500px]"
+      onPageChange={(p) => updateFilters({ page: p })}
+      onPageSizeChange={(size) => updateFilters({ pageSize: size, page: 0 })}
+      onSortChange={(id, desc) => updateFilters({ sortBy: id, sortOrder: desc ? "desc" : "asc", page: 0 })}
+      onDensityChange={(d) => updateFilters({ density: d })}
+    />
+  );
+}
+
+/** Values that change when a different data request is in flight — error boundaries reset on these. */
+function fetchResetKeys(f: TableFilters): unknown[] {
+  return [
+    f.dataset,
+    f.search,
+    f.field,
+    f.country,
+    f.subfield,
+    f.subfield2,
+    f.firstYear,
+    f.sortBy,
+    f.sortOrder,
+    f.page,
+    f.pageSize,
+  ];
+}
+
 function ScientistsContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
+  const [isPending, startTransition] = useTransition();
 
   // Initialize filters from URL
   const [filters, setFilters] = useState<TableFilters>(() => ({
@@ -51,23 +134,24 @@ function ScientistsContent() {
     pageSize: parseInt(searchParams.get("pageSize") || "50", 10),
   }));
 
-  // Load index data for filter options
-  const { index: singleyrIndex } = useScientistsIndex("singleyr");
-  const { index: careerIndex } = useScientistsIndex("career");
-  const activeIndex = filters.dataset === "singleyr" ? singleyrIndex : careerIndex;
-
-  // Load scientists data
-  const { scientists, totalCount, loading, error } = useScientists(filters);
-
   // Update URL when filters change (never call router inside the state updater —
-  // updaters run during render, which would setState on Router mid-render)
+  // updaters run during render, which would setState on Router mid-render).
+  // The update runs as a transition so the current table stays visible (dimmed
+  // via `pending`) until the new data arrives, instead of flashing a skeleton.
+  // Merges onto the latest queued filters (not the render-time state, which
+  // stays stale until the transition commits) so rapid successive changes
+  // don't drop each other mid-fetch.
+  const pendingFiltersRef = useRef(filters);
   const updateFilters = useCallback(
     (newFilters: Partial<TableFilters>) => {
-      const updated = { ...filters, ...newFilters };
-      setFilters(updated);
-      router.push(`${pathname}?${buildQueryString(updated)}`, { scroll: false });
+      const updated = { ...pendingFiltersRef.current, ...newFilters };
+      pendingFiltersRef.current = updated;
+      startTransition(() => {
+        setFilters(updated);
+        router.push(`${pathname}?${buildQueryString(updated)}`, { scroll: false });
+      });
     },
-    [filters, pathname, router]
+    [pathname, router, startTransition]
   );
 
   // Export to CSV (server-side, applies current filters)
@@ -86,85 +170,55 @@ function ScientistsContent() {
     window.open(`/api/scientists/export?${params.toString()}`, "_blank");
   }, [filters]);
 
-  const fields = activeIndex?.fields || [];
-  const countries = activeIndex?.countries || [];
-  const subfields = activeIndex?.subfields || [];
-
-  const hasActiveFilters =
-    filters.search || filters.field || filters.country || filters.subfield || filters.subfield2 || filters.firstYear;
-
   return (
     <div className="container-table py-8">
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-8">
         <div>
           <h1 className="text-h1 text-primary mb-2">Scientists Explorer</h1>
-          <p className="text-body text-secondary">
-            Browse and filter {totalCount.toLocaleString("en-US")} scientists from the {filters.dataset === "singleyr" ? "Single-Year (2026)" : "Career"} ranking.
-          </p>
+          <ErrorBoundary
+            fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} compact />}
+            resetKeys={fetchResetKeys(filters)}
+          >
+            <Suspense fallback={<Skeleton className="h-4 w-96" />}>
+              <HeaderDescription filters={filters} />
+            </Suspense>
+          </ErrorBoundary>
         </div>
         <div className="flex items-center gap-3">
-          <Button variant="secondary" onClick={handleExport} disabled={loading}>
+          <Button variant="secondary" onClick={handleExport} disabled={isPending}>
             <Download className="w-4 h-4 mr-2" aria-hidden="true" />
             Export Data
           </Button>
-          {hasActiveFilters && (
-            <Button variant="ghost" size="sm" onClick={() => updateFilters({ search: "", field: "", country: "", subfield: "", subfield2: "", firstYear: "", page: 0 })}>
-              <X className="w-4 h-4 mr-1.5" aria-hidden="true" />
-              Clear Filters
-            </Button>
-          )}
         </div>
       </div>
 
       {/* Filter Bar */}
-      <FilterBar
-        filters={filters}
-        onFiltersChange={updateFilters}
-        fields={fields}
-        countries={countries}
-        subfields={subfields}
-      />
+      <ErrorBoundary
+        fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} />}
+        resetKeys={[filters.dataset]}
+      >
+        <Suspense fallback={<FilterBarSkeleton />}>
+          <ScientistsFilterBar filters={filters} onFiltersChange={updateFilters} />
+        </Suspense>
+      </ErrorBoundary>
 
       {/* Data Table */}
       <Card>
         <CardContent className="p-0">
-          {error && (
-            <div className="p-6 text-center text-error" role="alert">
-              Failed to load data: {error}
-              <Button variant="secondary" className="mt-4" onClick={() => window.location.reload()}>
-                Retry
-              </Button>
-            </div>
-          )}
-          {!error && (
-            <DataTable
-              data={scientists}
-              totalCount={totalCount}
-              page={filters.page}
-              pageSize={filters.pageSize}
-              sortId={filters.sortBy || "rank"}
-              sortDesc={filters.sortOrder === "desc"}
-              loading={loading}
-              dataset={filters.dataset}
-              density={filters.density}
-              className="h-[calc(100vh-400px)] min-h-[500px]"
-              onPageChange={(p) => updateFilters({ page: p })}
-              onPageSizeChange={(size) => updateFilters({ pageSize: size, page: 0 })}
-              onSortChange={(id, desc) => updateFilters({ sortBy: id, sortOrder: desc ? "desc" : "asc", page: 0 })}
-              onDensityChange={(d) => updateFilters({ density: d })}
-            />
-          )}
+          <ErrorBoundary fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} />} resetKeys={fetchResetKeys(filters)}>
+            <Suspense fallback={<TableSkeleton />}>
+              <TableSection filters={filters} pending={isPending} updateFilters={updateFilters} />
+            </Suspense>
+          </ErrorBoundary>
         </CardContent>
       </Card>
-
-      
     </div>
   );
 }
 
 export default function ScientistsPage() {
   return (
-    <Suspense fallback={<Skeleton className="h-[calc(100vh-400px)] min-h-[500px]" />}>
+    <Suspense fallback={<PageSkeleton />}>
       <ScientistsContent />
     </Suspense>
   );
