@@ -13,18 +13,10 @@ import {
   FieldPercentileLadderCard,
 } from "@/components/dashboard";
 import { useScientistsIndex, useFieldThresholds, type Dataset } from "@/hooks/useScientists";
-import {
-  ErrorBoundary,
-  ErrorNotice,
-  KpiGridSkeleton,
-  DashboardGridSkeleton,
-  LadderSkeleton,
-  SegmentedSkeleton,
-  Skeleton,
-} from "@/components/ui";
+import { StatCard } from "@/components/ui/StatCard";
 import { cn } from "@/lib/utils";
 
-function DashboardDescription({ dataset }: { dataset: Dataset }) {
+function DatasetDescription({ dataset }: { dataset: Dataset }) {
   const index = useScientistsIndex(dataset);
   const total = index.metadata.totalScientists;
   return (
@@ -33,6 +25,36 @@ function DashboardDescription({ dataset }: { dataset: Dataset }) {
       {total.toLocaleString("en-US")} scientists across {index.fields.length} fields and{" "}
       {index.countries.length} countries.
     </p>
+  );
+}
+
+function DatasetSwitcher({
+  activeDataset,
+  onChange,
+}: {
+  activeDataset: Dataset;
+  onChange: (value: Dataset) => void;
+}) {
+  const index = useScientistsIndex("singleyr");
+  const options: { value: Dataset; label: string }[] = [
+    { value: "singleyr", label: `Single-Year (${index.metadata.year + 1})` },
+    { value: "career", label: "Career Impact" },
+  ];
+  return (
+    <div className="segmented" role="radiogroup" aria-label="Dataset">
+      {options.map((d) => (
+        <button
+          key={d.value}
+          type="button"
+          role="radio"
+          aria-checked={activeDataset === d.value}
+          className={cn("segmented__item", activeDataset === d.value && "segmented__item--active")}
+          onClick={() => onChange(d.value)}
+        >
+          {d.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -65,38 +87,6 @@ function LadderSection() {
   return <FieldPercentileLadderCard thresholds={thresholds} />;
 }
 
-// Reads the singleyr index only for the year label; dedups with the fetch the
-// KPI/description sections already trigger.
-function DatasetSwitcher({
-  activeDataset,
-  onChange,
-}: {
-  activeDataset: Dataset;
-  onChange: (value: Dataset) => void;
-}) {
-  const index = useScientistsIndex("singleyr");
-  const options: { value: Dataset; label: string }[] = [
-    { value: "singleyr", label: `Single-Year (${index.metadata.year + 1})` },
-    { value: "career", label: "Career Impact" },
-  ];
-  return (
-    <div className="segmented" role="radiogroup" aria-label="Dataset">
-      {options.map((d) => (
-        <button
-          key={d.value}
-          type="button"
-          role="radio"
-          aria-checked={activeDataset === d.value}
-          className={cn("segmented__item", activeDataset === d.value && "segmented__item--active")}
-          onClick={() => onChange(d.value)}
-        >
-          {d.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export default function DashboardPage() {
   const [activeDataset, setActiveDataset] = useState<Dataset>("singleyr");
   const [isPending, startTransition] = useTransition();
@@ -108,50 +98,41 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="container-dashboard py-10">
-      <section className="mb-8" aria-labelledby="dashboard-title">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <h1 id="dashboard-title" className="text-display text-primary mb-1">
-              Overview
-            </h1>
-            <ErrorBoundary
-              fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} compact />}
-              resetKeys={[activeDataset]}
-            >
-              <Suspense fallback={<Skeleton className="h-9 w-72" />}>
-                <DashboardDescription dataset={activeDataset} />
-              </Suspense>
-            </ErrorBoundary>
+    <Suspense
+      fallback={
+        <div className="container-dashboard py-10">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <StatCard key={i} label="Loading..." value="—" loading />
+            ))}
           </div>
-          <ErrorBoundary fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} compact />}>
-            <Suspense fallback={<SegmentedSkeleton />}>
-              <DatasetSwitcher activeDataset={activeDataset} onChange={handleDatasetChange} />
-            </Suspense>
-          </ErrorBoundary>
         </div>
-      </section>
+      }
+    >
+      <div className="container-dashboard py-10">
+        <section className="mb-8" aria-labelledby="dashboard-title">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <h1 id="dashboard-title" className="text-display text-primary mb-1">
+                Overview
+              </h1>
+              <DatasetDescription dataset={activeDataset} />
+            </div>
+            <div className="segmented" role="radiogroup" aria-label="Dataset">
+              <DatasetSwitcher activeDataset={activeDataset} onChange={handleDatasetChange} />
+            </div>
+          </div>
+        </section>
 
-      <div className={cn("transition-opacity", isPending && "opacity-60")} aria-busy={isPending}>
-        <ErrorBoundary fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} compact />} resetKeys={[activeDataset]}>
-          <Suspense fallback={<KpiGridSkeleton />}>
-            <DashboardKpis dataset={activeDataset} />
-          </Suspense>
-        </ErrorBoundary>
+        <div className={cn("transition-opacity", isPending && "opacity-60")} aria-busy={isPending}>
+          <DashboardKpis dataset={activeDataset} />
 
-        <div className="grid-bento mt-6">
-          <ErrorBoundary fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} />} resetKeys={[activeDataset]}>
-            <Suspense fallback={<DashboardGridSkeleton />}>
-              <DashboardGrid dataset={activeDataset} />
-            </Suspense>
-          </ErrorBoundary>
-          <ErrorBoundary fallback={({ error, retry }) => <ErrorNotice error={error} onRetry={retry} />}>
-            <Suspense fallback={<LadderSkeleton />}>
-              <LadderSection />
-            </Suspense>
-          </ErrorBoundary>
+          <div className="grid-bento mt-6">
+            <DashboardGrid dataset={activeDataset} />
+            <LadderSection />
+          </div>
         </div>
       </div>
-    </div>
+    </Suspense>
   );
 }
